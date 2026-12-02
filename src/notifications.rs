@@ -3,6 +3,24 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// A newer release is available for the running CLI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAvailableEvent {
+    pub current_version: String,
+    pub latest_version: String,
+    pub channel: String,
+    pub update_command: String,
+    pub release_url: Option<String>,
+}
+
+/// CLI receipt for the revision supplied to a particular request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SkillAttachmentEvent {
+    pub receipt: Map<String, Value>,
+    pub timestamp: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ComputerUseStatus {

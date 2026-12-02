@@ -68,6 +68,8 @@ notification_kinds! {
     ChangesBatchStart => ("autohand.changesBatchStart", "changes_batch_start"),
     ChangesBatchUpdate => ("autohand.changesBatchUpdate", "changes_batch_update"),
     ChangesBatchEnd => ("autohand.changesBatchEnd", "changes_batch_end"),
+    UpdateAvailable => ("autohand.updateAvailable", "update_available"),
+    SkillAttachment => ("autohand.skillAttachment", "skill_attachment"),
     HookProgramStatus => ("autohand.hook.programStatus", "hook_program_status"),
     HookPreTool => ("autohand.hook.preTool", "hook_pre_tool"),
     HookPostTool => ("autohand.hook.postTool", "hook_post_tool"),
@@ -362,6 +364,16 @@ impl SdkEvent {
 
     pub fn changes_batch_end(&self) -> Option<serde_json::Result<crate::ChangesBatchEndEvent>> {
         matches!(self.event_type.as_str(), "changes_batch_end").then(|| self.decode_payload())
+    }
+
+    pub fn update_available(&self) -> Option<serde_json::Result<crate::UpdateAvailableEvent>> {
+        (self.notification_kind() == Some(NotificationKind::UpdateAvailable))
+            .then(|| self.decode_payload())
+    }
+
+    pub fn skill_attachment(&self) -> Option<serde_json::Result<crate::SkillAttachmentEvent>> {
+        (self.notification_kind() == Some(NotificationKind::SkillAttachment))
+            .then(|| self.decode_payload())
     }
 
     pub fn hook_program_status(&self) -> Option<serde_json::Result<crate::HookProgramStatusEvent>> {

@@ -661,6 +661,8 @@ pub struct HookSessionErrorEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HookStopEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
     pub tokens_used: u64,
     #[serde(default)]
     pub tokens_usage_status: Option<HookTokenUsageStatus>,
@@ -711,6 +713,10 @@ pub struct HookSessionEndEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HookSubagentStopEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub subagent_id: String,
     pub subagent_name: String,
     pub subagent_type: String,

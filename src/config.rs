@@ -144,6 +144,15 @@ pub struct Config {
     pub timeout: Duration,
     pub unrestricted: bool,
     pub bare: bool,
+    pub no_daemon: bool,
+    pub sync_settings: Option<bool>,
+    pub search_engine: Option<String>,
+    pub max_requests: Option<u64>,
+    pub max_duration_seconds: Option<u64>,
+    pub profile: Option<String>,
+    pub setting_overrides: Vec<String>,
+    pub allowed_tools: Vec<String>,
+    pub disallowed_tools: Vec<String>,
     pub idle_logout: Option<bool>,
     pub auto_mode: bool,
     pub auto_skill: bool,
@@ -217,6 +226,15 @@ impl Default for Config {
             timeout: Duration::from_secs(300),
             unrestricted: false,
             bare: false,
+            no_daemon: false,
+            sync_settings: None,
+            search_engine: None,
+            max_requests: None,
+            max_duration_seconds: None,
+            profile: None,
+            setting_overrides: Vec::new(),
+            allowed_tools: Vec::new(),
+            disallowed_tools: Vec::new(),
             idle_logout: None,
             auto_mode: false,
             auto_skill: false,
@@ -377,6 +395,21 @@ impl Config {
             args.push(cwd.display().to_string());
         }
         push_flag(&mut args, self.bare, "--bare");
+        push_flag(&mut args, self.no_daemon, "--no-daemon");
+        push_value(&mut args, "--sync-settings", self.sync_settings);
+        push_value(&mut args, "--search-engine", self.search_engine.as_deref());
+        push_value(&mut args, "--max-requests", self.max_requests);
+        push_value(&mut args, "--max-duration", self.max_duration_seconds);
+        push_value(&mut args, "--profile", self.profile.as_deref());
+        for value in &self.setting_overrides {
+            args.extend(["--set".to_owned(), value.clone()]);
+        }
+        for value in &self.allowed_tools {
+            args.extend(["--allowed-tools".to_owned(), value.clone()]);
+        }
+        for value in &self.disallowed_tools {
+            args.extend(["--disallowed-tools".to_owned(), value.clone()]);
+        }
         push_flag(&mut args, self.unrestricted, "--unrestricted");
         push_flag(&mut args, self.auto_mode, "--auto-mode");
         push_flag(&mut args, self.auto_skill, "--auto-skill");
@@ -772,6 +805,15 @@ impl Config {
             || self.debug
             || self.unrestricted
             || self.bare
+            || self.no_daemon
+            || self.sync_settings.is_some()
+            || self.search_engine.is_some()
+            || self.max_requests.is_some()
+            || self.max_duration_seconds.is_some()
+            || self.profile.is_some()
+            || !self.setting_overrides.is_empty()
+            || !self.allowed_tools.is_empty()
+            || !self.disallowed_tools.is_empty()
             || self.idle_logout.is_some()
             || self.auto_mode
             || self.auto_skill
@@ -1286,6 +1328,7 @@ mod cli_compatibility_tests {
 
 fn validate_generated_cli_arguments(args: &[String]) -> Result<(), String> {
     const UNSUPPORTED: &[&str] = &[
+        "--max-cost",
         "--agents-md",
         "--no-agents-md",
         "--agents-md-create",
@@ -1303,6 +1346,7 @@ fn validate_generated_cli_arguments(args: &[String]) -> Result<(), String> {
     ];
     const SWITCHES: &[&str] = &[
         "--bare",
+        "--no-daemon",
         "--offline",
         "--yes",
         "--y",
@@ -1373,6 +1417,47 @@ mod ephemeral_configuration_tests {
 #[cfg(test)]
 mod continue_flag_tests {
     use super::Config;
+    #[test]
+    fn run_controls_preserve_argument_boundaries() {
+        let config = Config {
+            no_daemon: true,
+            sync_settings: Some(false),
+            search_engine: Some("brave".into()),
+            max_requests: Some(4),
+            max_duration_seconds: Some(60),
+            profile: Some("review".into()),
+            setting_overrides: vec!["ui.theme=aurora".into()],
+            allowed_tools: vec!["read_file".into(), "run_command(git:*)".into()],
+            disallowed_tools: vec!["delete_path".into()],
+            ..Config::default()
+        };
+        assert_eq!(
+            config.cli_args(),
+            [
+                "--mode",
+                "rpc",
+                "--no-daemon",
+                "--sync-settings",
+                "false",
+                "--search-engine",
+                "brave",
+                "--max-requests",
+                "4",
+                "--max-duration",
+                "60",
+                "--profile",
+                "review",
+                "--set",
+                "ui.theme=aurora",
+                "--allowed-tools",
+                "read_file",
+                "--allowed-tools",
+                "run_command(git:*)",
+                "--disallowed-tools",
+                "delete_path"
+            ]
+        );
+    }
     #[test]
     fn auto_commit_uses_long_flag() {
         let config = Config {
