@@ -258,11 +258,11 @@ pub enum McpInputSchemaType {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct McpInputSchema {
-    #[serde(rename = "type")]
-    pub schema_type: McpInputSchemaType,
     pub properties: serde_json::Map<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required: Vec<String>,
+    #[serde(rename = "type")]
+    pub schema_type: McpInputSchemaType,
 }
 
 /// Tool descriptor supplied by a VS Code extension.
@@ -645,6 +645,16 @@ pub type FileModifiedEvent = HookFileModifiedEvent;
 /// Token accounting status reported by stop and response hooks.
 pub type HookTokenUsageStatus = crate::TokenUsageStatus;
 
+/// Outcome reported when an agent turn finishes in `autohand.hook.stop`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnOutcome {
+    Completed,
+    Failed,
+    Interrupted,
+    NeedsReview,
+}
+
 /// Hook notification emitted when agent execution fails.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -667,6 +677,8 @@ pub struct HookStopEvent {
     pub tool_calls_count: u64,
     #[serde(deserialize_with = "deserialize_non_negative_f64")]
     pub duration: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<TurnOutcome>,
     pub timestamp: String,
 }
 
@@ -707,6 +719,13 @@ pub struct HookSessionEndEvent {
     pub timestamp: String,
 }
 
+/// Reason reported when a subagent stops early.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookSubagentStopReason {
+    IterationLimit,
+}
+
 /// Hook notification emitted when a subagent finishes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -719,6 +738,10 @@ pub struct HookSubagentStopEvent {
     pub duration: f64,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<HookSubagentStopReason>,
     pub timestamp: String,
 }
 
@@ -836,5 +859,320 @@ pub enum LearningProgressStatus {
 #[serde(rename_all = "camelCase")]
 pub struct LearningProgressEvent {
     pub status: LearningProgressStatus,
+    pub timestamp: String,
+}
+
+fn deserialize_optional_non_negative_f64<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<f64>::deserialize(deserializer)?;
+    match value {
+        None => Ok(None),
+        Some(v) if v.is_finite() && v >= 0.0 => Ok(Some(v)),
+        Some(_) => Err(D::Error::custom("expected a finite non-negative number")),
+    }
+}
+
+/// Safe authenticated user profile returned by `autohand.getState`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthenticatedUser {
+    pub id: String,
+    pub email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_url: Option<String>,
+}
+
+/// Typed agent state returned by `autohand.getState`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GetStateResult {
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub workspace: String,
+    #[serde(default)]
+    pub context_percent: f64,
+    #[serde(default)]
+    pub message_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authenticated_user: Option<AuthenticatedUser>,
+}
+
+/// Typed context-window breakdown returned by `autohand.getContextUsage`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextUsage {
+    pub system_prompt: u64,
+    pub tools: u64,
+    pub messages: u64,
+    pub mcp_tools: u64,
+    pub memory_files: u64,
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_warning: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_critical: Option<bool>,
+}
+
+/// Notification emitted by `autohand.updateAvailable`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAvailableEvent {
+    pub current_version: String,
+    pub latest_version: String,
+    pub channel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_url: Option<String>,
+    pub update_command: String,
+}
+
+/// Notification emitted by `autohand.swarmUpdate`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmUpdateEvent {
+    pub snapshot: crate::SwarmSnapshot,
+    pub timestamp: String,
+}
+
+/// Notification emitted by `autohand.dreamUpdate`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DreamUpdateEvent {
+    pub snapshot: crate::DreamSnapshot,
+    pub timestamp: String,
+}
+
+/// Notification emitted by `autohand.schedule.triggered`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleTriggeredEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_id: Option<String>,
+    pub timestamp: String,
+}
+
+fn deserialize_non_null_value<'de, D>(deserializer: D) -> Result<Value, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        Err(D::Error::custom("expected non-null JSON value"))
+    } else {
+        Ok(value)
+    }
+}
+
+/// Notification emitted by `autohand.skillAttachment`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillAttachmentEvent {
+    #[serde(deserialize_with = "deserialize_non_null_value")]
+    pub receipt: Value,
+    pub timestamp: String,
+}
+
+/// Notification emitted by `autohand.peerUpdate`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerUpdateEvent {
+    pub event: crate::PeerEvent,
+    pub timestamp: String,
+}
+
+/// Notification emitted by `autohand.resourceUpdate`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceUpdateEvent {
+    pub event: crate::PeerEvent,
+    pub timestamp: String,
+}
+
+/// Keepalive heartbeat emitted by `autohand.ping`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PingEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+}
+
+/// Program status state emitted by `autohand.hook.programStatus`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgramStatusState {
+    Idle,
+    Done,
+    Error,
+    Clear,
+    Working,
+    Blocked,
+}
+
+/// Blocked program status classification emitted by `autohand.hook.programStatus`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProgramStatusKind {
+    Permission,
+    Question,
+    Auth,
+}
+
+/// Hook notification emitted by `autohand.hook.programStatus`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookProgramStatusEvent {
+    pub state: ProgramStatusState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_non_negative_f64")]
+    pub progress: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ProgramStatusKind>,
+    pub timestamp: String,
+}
+
+/// Shared payload shape for subagent activity hook notifications.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookSubagentActivityEvent {
+    pub subagent_id: String,
+    pub subagent_name: String,
+    pub subagent_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub timestamp: String,
+}
+
+pub type HookSubagentStartEvent = HookSubagentActivityEvent;
+pub type HookSubagentProgressEvent = HookSubagentActivityEvent;
+pub type HookSubagentMessageEvent = HookSubagentActivityEvent;
+pub type HookSubagentCancelRequestedEvent = HookSubagentActivityEvent;
+
+/// Status of a computer-use run emitted by `autohand.hook.computerUse*`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ComputerUseStatus {
+    Running,
+    Done,
+    Unverified,
+    Failed,
+    Cancelled,
+    Finished,
+}
+
+/// Shared payload shape for computer-use lifecycle hook notifications.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookComputerUseEvent {
+    pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ComputerUseStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_non_negative_f64")]
+    pub duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls_count: Option<u64>,
+    pub timestamp: String,
+}
+
+pub type HookComputerUseStartEvent = HookComputerUseEvent;
+pub type HookComputerUseProgressEvent = HookComputerUseEvent;
+pub type HookComputerUseErrorEvent = HookComputerUseEvent;
+pub type HookComputerUseStopEvent = HookComputerUseEvent;
+
+/// Shared payload shape for code-review lifecycle hook notifications.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookReviewEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub event: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_non_negative_f64")]
+    pub duration: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub timestamp: String,
+}
+
+pub type HookReviewStartEvent = HookReviewEvent;
+pub type HookReviewEndEvent = HookReviewEvent;
+pub type HookReviewPausedEvent = HookReviewEvent;
+pub type HookReviewFailedEvent = HookReviewEvent;
+pub type HookReviewCompletedEvent = HookReviewEvent;
+
+/// Hook notification emitted by `autohand.hook.rateLimit`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookRateLimitEvent {
+    pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     pub timestamp: String,
 }

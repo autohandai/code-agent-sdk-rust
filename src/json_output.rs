@@ -1,7 +1,29 @@
-use serde::de::DeserializeOwned;
+use std::io::Write;
+
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
 
 use crate::{Error, Result};
+
+struct ByteCounter(usize);
+
+impl Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Computes the exact serialized UTF-8 byte length of `value` without heap allocation.
+pub(crate) fn serialized_json_len<T: Serialize>(value: &T) -> serde_json::Result<usize> {
+    let mut counter = ByteCounter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
+}
 
 #[derive(Debug, Clone)]
 pub struct StructuredOutputError {
@@ -49,12 +71,12 @@ pub fn parse_json_text(text: &str) -> Result<Value> {
         return Ok(value);
     }
     for candidate in fenced_json_candidates(trimmed) {
-        if let Ok(value) = serde_json::from_str(&candidate) {
+        if let Ok(value) = serde_json::from_str(candidate) {
             return Ok(value);
         }
     }
     for candidate in embedded_json_candidates(trimmed) {
-        if let Ok(value) = serde_json::from_str(&candidate) {
+        if let Ok(value) = serde_json::from_str(candidate) {
             return Ok(value);
         }
     }
@@ -71,18 +93,22 @@ pub fn parse_json_as<T: DeserializeOwned>(text: &str) -> Result<T> {
     serde_json::from_value(value).map_err(Error::from)
 }
 
-fn fenced_json_candidates(text: &str) -> Vec<String> {
+fn fenced_json_candidates(text: &str) -> Vec<&str> {
     let mut candidates = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find("```") {
         rest = &rest[start + 3..];
         if let Some(after_newline) = rest.strip_prefix("json\n") {
             rest = after_newline;
+        } else if let Some(after_newline) = rest.strip_prefix("json\r\n") {
+            rest = after_newline;
         } else if let Some(after_newline) = rest.strip_prefix('\n') {
+            rest = after_newline;
+        } else if let Some(after_newline) = rest.strip_prefix("\r\n") {
             rest = after_newline;
         }
         if let Some(end) = rest.find("```") {
-            candidates.push(rest[..end].trim().to_string());
+            candidates.push(rest[..end].trim());
             rest = &rest[end + 3..];
         } else {
             break;
@@ -91,7 +117,7 @@ fn fenced_json_candidates(text: &str) -> Vec<String> {
     candidates
 }
 
-fn embedded_json_candidates(text: &str) -> Vec<String> {
+fn embedded_json_candidates(text: &str) -> Vec<&str> {
     let mut candidates = Vec::new();
     let mut stack = Vec::new();
     let mut start = None;
@@ -130,7 +156,7 @@ fn embedded_json_candidates(text: &str) -> Vec<String> {
             }
             if stack.is_empty() {
                 if let Some(start) = start.take() {
-                    candidates.push(text[start..=index].to_string());
+                    candidates.push(&text[start..=index]);
                 }
             }
         }
@@ -141,7 +167,7 @@ fn embedded_json_candidates(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_json_text;
+    use super::{parse_json_text, serialized_json_len};
 
     #[test]
     fn parses_direct_fenced_and_embedded_json() {
@@ -153,6 +179,15 @@ mod tests {
         assert_eq!(
             parse_json_text("Result: {\"ok\":true} done.").unwrap()["ok"],
             true
+        );
+    }
+
+    #[test]
+    fn serialized_json_len_matches_vec_len() {
+        let sample = serde_json::json!({"alpha": [1, 2, 3], "nested": {"text": "hello\nworld"}});
+        assert_eq!(
+            serialized_json_len(&sample).unwrap(),
+            serde_json::to_vec(&sample).unwrap().len()
         );
     }
 

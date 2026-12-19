@@ -89,6 +89,13 @@ Important methods:
 - `start_queued_goal()` / `list_goal_templates()` / `clear_goal()`
 - `get_skills_registry(params)` / `install_skill(params)`
 - `list_mcp_servers()` / `list_mcp_tools(params)` / `get_mcp_server_configs()`
+- `get_state_info()` / `get_context_usage()` / `set_browser_capabilities(params)`
+- `get_swarm_status()` / `start_swarm(params)` / `swarm_action(params)` /
+  `post_swarm_message(params)` / `get_swarm_diff(params)` /
+  `merge_swarm_worker(params)` / `shutdown_swarm()`
+- `get_dream_status()` / `run_dream_now()` / `review_dream(params)` /
+  `keep_dream_insight(id)` / `dismiss_dream_insight(id)` / `prune_dreams()` /
+  `configure_dream(params)`
 
 `start_automode(params)` rejects a whitespace-only `prompt` with
 `Error::InvalidInput` before accessing the CLI transport. See the compile-checked

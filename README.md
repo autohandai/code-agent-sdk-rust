@@ -266,15 +266,21 @@ let answer = sdk
 See [Blueprint answer and setup-only contracts](./docs/blueprint-answer.md)
 for the full security and lifecycle contract.
 
-## Other SDKs
+## Other Programming Languages (Beta)
 
-- [TypeScript](https://github.com/autohandai/code-agent-sdk-typescript)
-- [Python](https://github.com/autohandai/code-agent-sdk-python)
-- [Go](https://github.com/autohandai/code-agent-sdk-go)
-- [Java](https://github.com/autohandai/code-agent-sdk-java)
-- [Swift](https://github.com/autohandai/code-agent-sdk-swift)
-- [C++](https://github.com/autohandai/code-agent-sdk-cpp)
-- [C#](https://github.com/autohandai/code-agent-sdk-csharp)
+The Agent SDK is available in multiple beta language packages. Use the same CLI-backed SDK model from another programming language:
+
+- [TypeScript](https://github.com/autohandai/code-agent-sdk-typescript) - `Agent`, `Run`, streaming, and JSON helpers for Node and Bun hosts.
+- [Python](https://github.com/autohandai/code-agent-sdk-python) - async Python package with `async for` event streams and typed Pydantic models.
+- [Java](https://github.com/autohandai/code-agent-sdk-java) - Java 21 records, sealed events, and virtual-thread-ready APIs.
+- [Kotlin](https://github.com/autohandai/code-agent-sdk-kotlin) - coroutine-native Kotlin package with `Flow` event streams, DSL builders, and sealed events.
+- [Go](https://github.com/autohandai/code-agent-sdk-go) - idiomatic Go package with `context.Context`, typed events, and channel-based streaming.
+- [Swift](https://github.com/autohandai/code-agent-sdk-swift) - SwiftPM package with `Agent`, `Runner`, async streams, tools, hooks, and permissions.
+- [Rust](https://github.com/autohandai/code-agent-sdk-rust) - this crate, with Tokio, typed events, and stream-based runs.
+- [Zig](https://github.com/autohandai/code-agent-sdk-zig) - zero-dependency Zig package with explicit allocators, tagged union events, and streaming runs.
+- [C++](https://github.com/autohandai/code-agent-sdk-cpp) - modern C++20 package with CMake targets and typed event callbacks.
+- [C#](https://github.com/autohandai/code-agent-sdk-csharp) - .NET package with `IAsyncEnumerable`, `CancellationToken`, and `System.Text.Json`.
+- [Ruby](https://github.com/autohandai/code-agent-sdk-ruby) - Ruby gem with enumerators, block APIs, Rails-friendly configuration, and JSON helpers.
 
 ## Support
 

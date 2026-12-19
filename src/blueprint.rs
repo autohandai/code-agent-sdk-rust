@@ -727,8 +727,8 @@ pub(crate) fn decode_answer<T: DeserializeOwned>(
             "answer provenance does not match inspected runtime facts".to_owned(),
         ));
     }
-    let output_bytes = serde_json::to_vec(&response.result)?;
-    if output_bytes.len() > limits.max_output_bytes {
+    let output_len = crate::json_output::serialized_json_len(&response.result)?;
+    if output_len > limits.max_output_bytes {
         return Err(Error::OutputLimitExceeded {
             stream: "structured answer",
             limit: limits.max_output_bytes,

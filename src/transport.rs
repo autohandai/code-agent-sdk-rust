@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, ser::SerializeMap, Serialize, Serializer};
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -29,16 +29,38 @@ use crate::{
     AutoresearchPinResult, AutoresearchPruneParams, AutoresearchPruneResult,
     AutoresearchReplayParams, AutoresearchReplayResult, AutoresearchRescoreParams,
     AutoresearchRescoreResult, AutoresearchStartParams, AutoresearchStartResult,
-    AutoresearchStatusResult, AutoresearchStopResult, BrowserHandoffAttachParams,
-    BrowserHandoffAttachResult, BrowserHandoffCreateParams, BrowserHandoffCreateResult,
-    ClassifiedAnswerEnvelope, Config, Error, GetSkillsRegistryParams, GetSkillsRegistryResult,
-    GoalCreateParams, GoalMutationResult, GoalSnapshot, GoalTemplateMetadata, GoalUpdateParams,
-    InstallSkillParams, InstallSkillResult, LoginChallenge, LoginChallengeWire, LoginProblem,
-    LoginProblemCode, LoginSession, LoginStatus, LoginStatusWire, McpGetServerConfigsResult,
-    McpListServersResult, McpListToolsParams, McpListToolsResult, ResetResult, Result,
-    RuntimeFacts, RuntimeProfile, SdkEvent, StepEndEvent, StopCondition, StopConditionContext,
-    StrictJsonSchema, StructuredAnswerRun, StructuredRunLimits, AUTOHAND_LOGIN_CONTRACT_VERSION,
+    AutoresearchStatusResult, AutoresearchStopResult, BrowserCapabilitiesParams,
+    BrowserCapabilitiesResult, BrowserHandoffAttachParams, BrowserHandoffAttachResult,
+    BrowserHandoffCreateParams, BrowserHandoffCreateResult, ClassifiedAnswerEnvelope, Config,
+    ContextUsage, DreamConfigParams, DreamEntryMutationResult, DreamNowResult, DreamPruneResult,
+    DreamReviewParams, DreamReviewResult, DreamSnapshot, Error, GetSkillsRegistryParams,
+    GetSkillsRegistryResult, GetStateResult, GoalCreateParams, GoalMutationResult, GoalSnapshot,
+    GoalTemplateMetadata, GoalUpdateParams, InstallSkillParams, InstallSkillResult, LoginChallenge,
+    LoginChallengeWire, LoginProblem, LoginProblemCode, LoginSession, LoginStatus, LoginStatusWire,
+    McpGetServerConfigsResult, McpListServersResult, McpListToolsParams, McpListToolsResult,
+    ResetResult, Result, RuntimeFacts, RuntimeProfile, SdkEvent, StepEndEvent, StopCondition,
+    StopConditionContext, StrictJsonSchema, StructuredAnswerRun, StructuredRunLimits,
+    SwarmActionParams, SwarmActionResult, SwarmBoardPost, SwarmDiffParams, SwarmDiffResult,
+    SwarmMergeParams, SwarmMergeResult, SwarmPostParams, SwarmShutdownResult, SwarmSnapshot,
+    SwarmStartParams, AUTOHAND_LOGIN_CONTRACT_VERSION,
 };
+
+#[derive(Clone, Copy, Default)]
+struct EmptyParams;
+
+impl Serialize for EmptyParams {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_map(Some(0))?.end()
+    }
+}
+
+#[derive(Serialize)]
+struct OutboundRpcRequest<'a, P: Serialize> {
+    jsonrpc: &'static str,
+    id: u64,
+    method: &'a str,
+    params: P,
+}
 
 #[derive(Clone)]
 pub struct AutohandSdk {
@@ -69,10 +91,12 @@ impl AutohandSdk {
         let initialize = match self.config.runtime_profile {
             RuntimeProfile::Interactive => {
                 async {
-                    inner.request("autohand.getState", json!({})).await?;
+                    inner
+                        .request_serialized("autohand.getState", EmptyParams)
+                        .await?;
                     if let Some(features) = &self.config.features {
                         inner
-                            .request(
+                            .request_serialized(
                                 "autohand.applyFlagSettings",
                                 json!({"settings":{"features":features}}),
                             )
@@ -84,7 +108,9 @@ impl AutohandSdk {
             }
             RuntimeProfile::AnswerOnly(_) => {
                 async {
-                    let value = inner.request("autohand.runtimeInspect", json!({})).await?;
+                    let value = inner
+                        .request_serialized("autohand.runtimeInspect", EmptyParams)
+                        .await?;
                     let facts: RuntimeFacts = serde_json::from_value(value)?;
                     facts.validate_answer_only()
                 }
@@ -158,12 +184,12 @@ impl AutohandSdk {
                 method: method.to_owned(),
             });
         }
-        self.inner()?.request(method, params).await
+        self.inner()?.request_serialized(method, params).await
     }
 
     pub async fn runtime_facts(&self) -> Result<RuntimeFacts> {
         let facts: RuntimeFacts = self
-            .request_typed("autohand.runtimeInspect", json!({}))
+            .request_typed("autohand.runtimeInspect", EmptyParams)
             .await?;
         if matches!(self.config.runtime_profile, RuntimeProfile::AnswerOnly(_)) {
             facts.validate_answer_only()?;
@@ -190,8 +216,8 @@ impl AutohandSdk {
                 "envelope outputSchema does not match the supplied strict schema".to_owned(),
             ));
         }
-        let encoded = serde_json::to_vec(&envelope)?;
-        if encoded.len() > limits.max_input_bytes {
+        let encoded_len = crate::json_output::serialized_json_len(&envelope)?;
+        if encoded_len > limits.max_input_bytes {
             return Err(Error::OutputLimitExceeded {
                 stream: "classified answer input",
                 limit: limits.max_input_bytes,
@@ -460,11 +486,132 @@ impl AutohandSdk {
     }
 
     pub async fn get_state(&self) -> Result<Value> {
-        self.request("autohand.getState", json!({})).await
+        self.request_raw_params("autohand.getState", EmptyParams)
+            .await
+    }
+
+    /// Returns typed agent state, including CLI-3's optional `authenticatedUser`.
+    pub async fn get_state_info(&self) -> Result<GetStateResult> {
+        self.request_typed("autohand.getState", EmptyParams).await
+    }
+
+    /// Returns typed context-window usage breakdown from CLI-3.
+    pub async fn get_context_usage(&self) -> Result<ContextUsage> {
+        self.request_typed("autohand.getContextUsage", EmptyParams)
+            .await
     }
 
     pub async fn get_messages(&self) -> Result<Value> {
-        self.request("autohand.getMessages", json!({})).await
+        self.request_raw_params("autohand.getMessages", EmptyParams)
+            .await
+    }
+
+    /// Negotiates browser extension protocol capabilities with CLI-3.
+    pub async fn set_browser_capabilities(
+        &self,
+        params: BrowserCapabilitiesParams,
+    ) -> Result<BrowserCapabilitiesResult> {
+        params
+            .validate()
+            .map_err(|msg| Error::InvalidInput(msg.into()))?;
+        self.request_typed("autohand.browserCapabilities.set", params)
+            .await
+    }
+
+    /// Returns the current CLI-3 swarm snapshot.
+    pub async fn get_swarm_status(&self) -> Result<SwarmSnapshot> {
+        self.request_typed("autohand.swarm.status", EmptyParams)
+            .await
+    }
+
+    /// Starts a CLI-3 swarm session.
+    pub async fn start_swarm(&self, params: SwarmStartParams) -> Result<SwarmSnapshot> {
+        self.request_typed("autohand.swarm.start", params).await
+    }
+
+    /// Executes an action on the active CLI-3 swarm.
+    pub async fn swarm_action(&self, params: SwarmActionParams) -> Result<SwarmActionResult> {
+        self.request_typed("autohand.swarm.action", params).await
+    }
+
+    /// Posts a message to the shared CLI-3 swarm board.
+    pub async fn post_swarm_message(&self, params: SwarmPostParams) -> Result<SwarmBoardPost> {
+        params
+            .validate()
+            .map_err(|msg| Error::InvalidInput(msg.into()))?;
+        self.request_typed("autohand.swarm.post", params).await
+    }
+
+    /// Returns workspace diffs for one or all swarm workers.
+    pub async fn get_swarm_diff(&self, params: SwarmDiffParams) -> Result<Vec<SwarmDiffResult>> {
+        self.request_typed("autohand.swarm.diff", params).await
+    }
+
+    /// Merges a swarm worker's workspace into the coordinator workspace.
+    pub async fn merge_swarm_worker(&self, params: SwarmMergeParams) -> Result<SwarmMergeResult> {
+        params
+            .validate()
+            .map_err(|msg| Error::InvalidInput(msg.into()))?;
+        self.request_typed("autohand.swarm.merge", params).await
+    }
+
+    /// Shuts down the active CLI-3 swarm.
+    pub async fn shutdown_swarm(&self) -> Result<SwarmShutdownResult> {
+        self.request_typed("autohand.swarm.shutdown", EmptyParams)
+            .await
+    }
+
+    /// Returns the current CLI-3 Dream background reflection snapshot.
+    pub async fn get_dream_status(&self) -> Result<DreamSnapshot> {
+        self.request_typed("autohand.dream.status", EmptyParams)
+            .await
+    }
+
+    /// Triggers an immediate Dream reflection cycle.
+    pub async fn run_dream_now(&self) -> Result<DreamNowResult> {
+        self.request_typed("autohand.dream.now", EmptyParams).await
+    }
+
+    /// Lists Dream insights for review.
+    pub async fn review_dream(&self, params: DreamReviewParams) -> Result<DreamReviewResult> {
+        self.request_typed("autohand.dream.review", params).await
+    }
+
+    /// Marks a Dream insight as kept.
+    pub async fn keep_dream_insight(
+        &self,
+        id: impl Into<String>,
+    ) -> Result<DreamEntryMutationResult> {
+        let id = id.into();
+        if id.trim().is_empty() {
+            return Err(Error::InvalidInput("dream insight id is required".into()));
+        }
+        self.request_typed("autohand.dream.keep", json!({ "id": id }))
+            .await
+    }
+
+    /// Dismisses a Dream insight.
+    pub async fn dismiss_dream_insight(
+        &self,
+        id: impl Into<String>,
+    ) -> Result<DreamEntryMutationResult> {
+        let id = id.into();
+        if id.trim().is_empty() {
+            return Err(Error::InvalidInput("dream insight id is required".into()));
+        }
+        self.request_typed("autohand.dream.dismiss", json!({ "id": id }))
+            .await
+    }
+
+    /// Prunes expired Dream insights.
+    pub async fn prune_dreams(&self) -> Result<DreamPruneResult> {
+        self.request_typed("autohand.dream.prune", EmptyParams)
+            .await
+    }
+
+    /// Updates Dream background reflection configuration.
+    pub async fn configure_dream(&self, params: DreamConfigParams) -> Result<DreamSnapshot> {
+        self.request_typed("autohand.dream.config", params).await
     }
 
     /// Creates a browser continuation token for the active CLI session.
@@ -844,13 +991,22 @@ impl AutohandSdk {
             .ok_or(Error::TransportNotStarted)
     }
 
+    async fn request_raw_params<P: Serialize>(&self, method: &str, params: P) -> Result<Value> {
+        if !rpc_method_allowed(self.config.runtime_profile, method) {
+            return Err(Error::ProfileViolation {
+                profile: profile_name(self.config.runtime_profile),
+                method: method.to_owned(),
+            });
+        }
+        self.inner()?.request_serialized(method, params).await
+    }
+
     async fn request_typed<P, R>(&self, method: &str, params: P) -> Result<R>
     where
         P: Serialize,
         R: DeserializeOwned,
     {
-        let params = serde_json::to_value(params)?;
-        let result = self.request(method, params).await?;
+        let result = self.request_raw_params(method, params).await?;
         Ok(serde_json::from_value(result)?)
     }
 }
@@ -938,6 +1094,8 @@ struct TransportInner {
     stdin: Mutex<Option<ChildStdin>>,
     pending: StdMutex<HashMap<u64, oneshot::Sender<Result<Value>>>>,
     startup_failure: StdMutex<Option<StartupFailure>>,
+    stdout_drained: AtomicBool,
+    stdout_drained_notify: Notify,
     next_id: AtomicU64,
     events: broadcast::Sender<SdkEvent>,
     process_tree: ProcessTree,
@@ -1108,6 +1266,8 @@ impl TransportInner {
             stdin: Mutex::new(Some(stdin)),
             pending: StdMutex::new(HashMap::new()),
             startup_failure: StdMutex::new(None),
+            stdout_drained: AtomicBool::new(false),
+            stdout_drained_notify: Notify::new(),
             next_id: AtomicU64::new(1),
             events,
             process_tree,
@@ -1141,7 +1301,7 @@ impl TransportInner {
         let request_started = AtomicBool::new(false);
         let request = async {
             request_started.store(true, Ordering::SeqCst);
-            self.request("autohand.prompt", params).await
+            self.request_serialized("autohand.prompt", params).await
         };
         tokio::pin!(request);
         let mut acknowledged = false;
@@ -1158,6 +1318,16 @@ impl TransportInner {
         let result = async {
             loop {
                 if terminal && acknowledged && decisions.is_empty() {
+                    while let Ok(trailing) = events.try_recv() {
+                        if trailing.event_type == "transport_closed" {
+                            break;
+                        }
+                        tokio::select! {
+                            biased;
+                            _ = control.cancelled.notified() => return Ok(()),
+                            sent = tx.send(Ok(trailing)) => if sent.is_err() { return Ok(()); },
+                        }
+                    }
                     return predicate_error.take().map_or(Ok(()), Err);
                 }
                 tokio::select! {
@@ -1267,7 +1437,7 @@ impl TransportInner {
 
     async fn step_decision(&self, step_id: &str, stop: bool) -> Result<()> {
         let result = self
-            .request(
+            .request_serialized(
                 "autohand.stepDecision",
                 json!({"stepId": step_id, "stop": stop}),
             )
@@ -1282,7 +1452,8 @@ impl TransportInner {
 
     async fn settle_prompt(&self, events: &mut broadcast::Receiver<SdkEvent>) {
         let settled = time::timeout(Duration::from_secs(2), async {
-            self.request("autohand.abort", json!({})).await?;
+            self.request_serialized("autohand.abort", EmptyParams)
+                .await?;
             loop {
                 let event = match events.recv().await {
                     Ok(event) => event,
@@ -1347,7 +1518,7 @@ impl TransportInner {
         Ok(())
     }
 
-    async fn request(&self, method: &str, params: Value) -> Result<Value> {
+    async fn request_serialized<P: Serialize>(&self, method: &str, params: P) -> Result<Value> {
         if let Some(failure) = self
             .startup_failure
             .lock()
@@ -1357,13 +1528,13 @@ impl TransportInner {
             return Err(failure.to_error());
         }
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let message = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        });
-        let line = serde_json::to_string(&message)?;
+        let mut frame = serde_json::to_vec(&OutboundRpcRequest {
+            jsonrpc: "2.0",
+            id,
+            method,
+            params,
+        })?;
+        frame.push(b'\n');
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
@@ -1377,17 +1548,27 @@ impl TransportInner {
         let write_result = async {
             let mut stdin = self.stdin.lock().await;
             let stdin = stdin.as_mut().ok_or(Error::ChannelClosed)?;
-            stdin.write_all(line.as_bytes()).await?;
-            stdin.write_all(b"\n").await?;
+            stdin.write_all(&frame).await?;
             stdin.flush().await?;
             Ok::<(), Error>(())
         }
         .await;
-        write_result?;
+        if let Err(write_err) = write_result {
+            if let Some(startup_err) = self.await_startup_failure().await {
+                return Err(startup_err);
+            }
+            return Err(write_err);
+        }
 
         match time::timeout(self.config.timeout, rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(Error::ChannelClosed),
+            Ok(Ok(Ok(result))) => Ok(result),
+            Ok(Ok(Err(Error::ChannelClosed))) | Ok(Err(_)) => {
+                if let Some(startup_err) = self.await_startup_failure().await {
+                    return Err(startup_err);
+                }
+                Err(Error::ChannelClosed)
+            }
+            Ok(Ok(Err(err))) => Err(err),
             Err(_) => {
                 self.process_tree.terminate_now();
                 self.fail_pending();
@@ -1396,24 +1577,49 @@ impl TransportInner {
         }
     }
 
+    async fn await_startup_failure(&self) -> Option<Error> {
+        if !self.stdout_drained.load(Ordering::SeqCst) {
+            let notified = self.stdout_drained_notify.notified();
+            if !self.stdout_drained.load(Ordering::SeqCst) {
+                let _ = time::timeout(Duration::from_millis(250), notified).await;
+            }
+        }
+        self.startup_failure
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(StartupFailure::to_error)
+    }
+
+    #[cfg(test)]
+    async fn request(&self, method: &str, params: Value) -> Result<Value> {
+        self.request_serialized(method, params).await
+    }
+
     fn spawn_stdout_reader(
         inner: Weak<Self>,
         stdout: tokio::process::ChildStdout,
         max_stdout_bytes: usize,
     ) {
         tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout);
+            let mut reader = BufReader::with_capacity(64 * 1024, stdout);
             let mut stdout_bytes = 0;
+            let mut line_buf = String::with_capacity(4096);
             loop {
-                let line =
-                    read_bounded_line(&mut reader, &mut stdout_bytes, max_stdout_bytes, "stdout")
-                        .await;
+                let has_line = read_bounded_line_into(
+                    &mut reader,
+                    &mut line_buf,
+                    &mut stdout_bytes,
+                    max_stdout_bytes,
+                    "stdout",
+                )
+                .await;
                 let Some(inner) = inner.upgrade() else {
                     return;
                 };
-                match line {
-                    Ok(Some(line)) => {
-                        if let Err(error) = inner.handle_line(&line) {
+                match has_line {
+                    Ok(true) => {
+                        if let Err(error) = inner.handle_line(&line_buf) {
                             let message = match error {
                                 Error::Protocol(message) => message,
                                 Error::Json(error) => {
@@ -1425,12 +1631,14 @@ impl TransportInner {
                                 "error",
                                 json!({ "type": "error", "message": message }),
                             ));
+                            inner.mark_stdout_drained();
                             inner.process_tree.terminate_now();
                             inner.fail_pending_with(|| Error::Protocol(message.clone()));
                             return;
                         }
+                        shrink_oversized_line_buffer(&mut line_buf);
                     }
-                    Ok(None) => break,
+                    Ok(false) => break,
                     Err(error) => {
                         let message = match &error {
                             Error::Protocol(message) => message.clone(),
@@ -1441,6 +1649,7 @@ impl TransportInner {
                             "error",
                             json!({ "type": "error", "message": message }),
                         ));
+                        inner.mark_stdout_drained();
                         inner.process_tree.terminate_now();
                         if matches!(error, Error::OutputLimitExceeded { .. }) {
                             inner.fail_pending_with(|| Error::OutputLimitExceeded {
@@ -1455,6 +1664,7 @@ impl TransportInner {
                 }
             }
             if let Some(inner) = inner.upgrade() {
+                inner.mark_stdout_drained();
                 inner.process_tree.terminate_now();
                 let _ = inner.events.send(SdkEvent::new(
                     "transport_closed",
@@ -1472,22 +1682,29 @@ impl TransportInner {
         debug: bool,
     ) {
         tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr);
+            let mut reader = BufReader::with_capacity(16 * 1024, stderr);
             let mut stderr_bytes = 0;
+            let mut line_buf = String::with_capacity(1024);
             loop {
-                let line =
-                    read_bounded_line(&mut reader, &mut stderr_bytes, max_stderr_bytes, "stderr")
-                        .await;
+                let has_line = read_bounded_line_into(
+                    &mut reader,
+                    &mut line_buf,
+                    &mut stderr_bytes,
+                    max_stderr_bytes,
+                    "stderr",
+                )
+                .await;
                 let Some(inner) = inner.upgrade() else {
                     return;
                 };
-                match line {
-                    Ok(Some(line)) => {
+                match has_line {
+                    Ok(true) => {
                         if debug {
-                            eprintln!("[autohand] {line}");
+                            eprintln!("[autohand] {line_buf}");
                         }
+                        shrink_oversized_line_buffer(&mut line_buf);
                     }
-                    Ok(None) => return,
+                    Ok(false) => return,
                     Err(error) => {
                         inner.process_tree.terminate_now();
                         if matches!(error, Error::OutputLimitExceeded { .. }) {
@@ -1508,6 +1725,11 @@ impl TransportInner {
                 }
             }
         });
+    }
+
+    fn mark_stdout_drained(&self) {
+        self.stdout_drained.store(true, Ordering::SeqCst);
+        self.stdout_drained_notify.notify_waiters();
     }
 
     fn fail_pending(&self) {
@@ -1535,16 +1757,16 @@ impl TransportInner {
     }
 
     fn handle_line(&self, line: &str) -> Result<()> {
-        let value: Value = serde_json::from_str(line)?;
+        let mut value: Value = serde_json::from_str(line)?;
         let object = value
-            .as_object()
+            .as_object_mut()
             .ok_or_else(|| Error::Protocol("JSON-RPC frame must be one object".to_owned()))?;
         if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
             return Err(Error::Protocol(
                 "JSON-RPC frame omitted exact version 2.0".to_owned(),
             ));
         }
-        if value.get("id") == Some(&Value::Null) {
+        if object.get("id") == Some(&Value::Null) {
             if object.contains_key("result") && object.contains_key("error") {
                 return Err(Error::Protocol(
                     "JSON-RPC response cannot contain both result and error".to_owned(),
@@ -1556,7 +1778,7 @@ impl TransportInner {
                         "setup-only CLI emitted an unbound error outside login contract version 1"
                             .to_owned(),
                 }
-            } else if let Some(error) = value.get("error") {
+            } else if let Some(error) = object.get("error") {
                 let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
                 let message = error
                     .get("message")
@@ -1589,37 +1811,46 @@ impl TransportInner {
             }
             return Ok(());
         }
-        if let Some(id_value) = value.get("id") {
+        if let Some(id_value) = object.remove("id") {
             let id = id_value.as_u64().ok_or_else(|| {
                 Error::Protocol("JSON-RPC response id must be an unsigned integer".to_owned())
             })?;
-            if object.contains_key("result") == object.contains_key("error") {
+            let has_result = object.contains_key("result");
+            let has_error = object.contains_key("error");
+            if has_result == has_error {
                 return Err(Error::Protocol(
                     "JSON-RPC response requires exactly one of result or error".to_owned(),
                 ));
             }
+            let error = object.remove("error");
+            let result = object.remove("result").unwrap_or(Value::Null);
             if let Some(tx) = self
                 .pending
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .remove(&id)
             {
-                if let Some(error) = value.get("error") {
-                    let _ = tx.send(Err(rpc_error(error, self.config.runtime_profile)));
+                if let Some(error) = error {
+                    let _ = tx.send(Err(rpc_error(&error, self.config.runtime_profile)));
                 } else {
-                    let _ = tx.send(Ok(value.get("result").cloned().unwrap_or(Value::Null)));
+                    let _ = tx.send(Ok(result));
                 }
             }
             return Ok(());
         }
 
-        if let Some(method) = value.get("method").and_then(Value::as_str) {
+        if let Some(method_value) = object.remove("method") {
+            let Some(method) = method_value.as_str() else {
+                return Err(Error::Protocol(
+                    "JSON-RPC frame was neither a response nor a notification".to_owned(),
+                ));
+            };
             if object.contains_key("result") || object.contains_key("error") {
                 return Err(Error::Protocol(
                     "JSON-RPC notification cannot contain result or error".to_owned(),
                 ));
             }
-            let params = value.get("params").cloned().unwrap_or(Value::Null);
+            let params = object.remove("params").unwrap_or(Value::Null);
             let _ = self.events.send(event_from_notification(method, params));
             return Ok(());
         }
@@ -1692,21 +1923,39 @@ impl Drop for TransportInner {
     }
 }
 
-async fn read_bounded_line<R>(
+const MAX_RETAINED_LINE_CAPACITY: usize = 64 * 1024;
+
+fn shrink_oversized_line_buffer(line: &mut String) {
+    if line.capacity() > MAX_RETAINED_LINE_CAPACITY {
+        line.clear();
+        line.shrink_to(MAX_RETAINED_LINE_CAPACITY);
+    }
+}
+
+/// Clears and reuses `line_buf` across newline-delimited frames while enforcing
+/// `limit` before extending the buffer so untrusted streams cannot allocate without bound.
+async fn read_bounded_line_into<R>(
     reader: &mut R,
+    line_buf: &mut String,
     total: &mut usize,
     limit: usize,
     stream: &'static str,
-) -> Result<Option<String>>
+) -> Result<bool>
 where
     R: AsyncBufRead + Unpin,
 {
-    let mut line = Vec::new();
+    line_buf.clear();
+    // Temporarily move out `line_buf`'s backing `Vec<u8>` so multi-chunk UTF-8
+    // sequences can accumulate without allocating a second buffer per line.
+    let mut bytes = std::mem::take(line_buf).into_bytes();
+    bytes.clear();
+
     loop {
         let available = reader.fill_buf().await?;
         if available.is_empty() {
-            if line.is_empty() {
-                return Ok(None);
+            if bytes.is_empty() {
+                *line_buf = String::from_utf8(bytes).unwrap_or_default();
+                return Ok(false);
             }
             break;
         }
@@ -1721,15 +1970,24 @@ where
         }
         *total += consumed;
         let content_end = newline.unwrap_or(consumed);
-        line.extend_from_slice(&available[..content_end]);
+        bytes.extend_from_slice(&available[..content_end]);
         reader.consume(consumed);
         if newline.is_some() {
             break;
         }
     }
-    String::from_utf8(line)
-        .map(Some)
-        .map_err(|_| Error::Protocol(format!("{stream} was not valid UTF-8")))
+
+    if bytes.last() == Some(&b'\r') {
+        bytes.pop();
+    }
+
+    match String::from_utf8(bytes) {
+        Ok(valid) => {
+            *line_buf = valid;
+            Ok(true)
+        }
+        Err(_) => Err(Error::Protocol(format!("{stream} was not valid UTF-8"))),
+    }
 }
 
 #[cfg(unix)]
@@ -1942,8 +2200,8 @@ while IFS= read -r line; do
       printf '%s\n' '{"jsonrpc":"2.0","method":"autohand.messageUpdate","params":{"type":"message_update","delta":"hello"}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"autohand.messageEnd","params":{"type":"message_end","content":"hello"}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"autohand.turnEnd","params":{"type":"turn_end"}}'
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}\n' "$prompt_id"
       printf '%s\n' '{"jsonrpc":"2.0","method":"autohand.agentEnd","params":{"type":"agent_end"}}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}\n' "$prompt_id"
       ;;
     *)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}\n' "$id"

@@ -13,12 +13,17 @@ use crate::{
     AutoresearchPinParams, AutoresearchPinResult, AutoresearchPruneParams, AutoresearchPruneResult,
     AutoresearchReplayParams, AutoresearchReplayResult, AutoresearchRescoreParams,
     AutoresearchRescoreResult, AutoresearchStartParams, AutoresearchStartResult,
-    AutoresearchStatusResult, AutoresearchStopResult, BrowserHandoffAttachParams,
-    BrowserHandoffAttachResult, BrowserHandoffCreateParams, BrowserHandoffCreateResult, Config,
-    Error, GetSkillsRegistryParams, GetSkillsRegistryResult, GoalCreateParams, GoalMutationResult,
-    GoalSnapshot, GoalTemplateMetadata, GoalUpdateParams, InstallSkillParams, InstallSkillResult,
+    AutoresearchStatusResult, AutoresearchStopResult, BrowserCapabilitiesParams,
+    BrowserCapabilitiesResult, BrowserHandoffAttachParams, BrowserHandoffAttachResult,
+    BrowserHandoffCreateParams, BrowserHandoffCreateResult, Config, ContextUsage,
+    DreamConfigParams, DreamEntryMutationResult, DreamNowResult, DreamPruneResult,
+    DreamReviewParams, DreamReviewResult, DreamSnapshot, Error, GetSkillsRegistryParams,
+    GetSkillsRegistryResult, GetStateResult, GoalCreateParams, GoalMutationResult, GoalSnapshot,
+    GoalTemplateMetadata, GoalUpdateParams, InstallSkillParams, InstallSkillResult,
     McpGetServerConfigsResult, McpListServersResult, McpListToolsParams, McpListToolsResult,
-    PromptOptions, ResetResult, Result, SdkEvent,
+    PromptOptions, ResetResult, Result, SdkEvent, SwarmActionParams, SwarmActionResult,
+    SwarmBoardPost, SwarmDiffParams, SwarmDiffResult, SwarmMergeParams, SwarmMergeResult,
+    SwarmPostParams, SwarmShutdownResult, SwarmSnapshot, SwarmStartParams,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -168,6 +173,100 @@ impl Agent {
     /// Attaches the most recently created, unexpired browser handoff.
     pub async fn attach_latest_browser_handoff(&self) -> Result<BrowserHandoffAttachResult> {
         self.sdk.attach_latest_browser_handoff().await
+    }
+
+    /// Negotiates browser extension protocol capabilities with CLI-3.
+    pub async fn set_browser_capabilities(
+        &self,
+        params: BrowserCapabilitiesParams,
+    ) -> Result<BrowserCapabilitiesResult> {
+        self.sdk.set_browser_capabilities(params).await
+    }
+
+    /// Returns typed agent state, including CLI-3's optional `authenticatedUser`.
+    pub async fn get_state_info(&self) -> Result<GetStateResult> {
+        self.sdk.get_state_info().await
+    }
+
+    /// Returns typed context-window usage breakdown from CLI-3.
+    pub async fn get_context_usage(&self) -> Result<ContextUsage> {
+        self.sdk.get_context_usage().await
+    }
+
+    /// Returns the current CLI-3 swarm snapshot.
+    pub async fn get_swarm_status(&self) -> Result<SwarmSnapshot> {
+        self.sdk.get_swarm_status().await
+    }
+
+    /// Starts a CLI-3 swarm session.
+    pub async fn start_swarm(&self, params: SwarmStartParams) -> Result<SwarmSnapshot> {
+        self.sdk.start_swarm(params).await
+    }
+
+    /// Executes an action on the active CLI-3 swarm.
+    pub async fn swarm_action(&self, params: SwarmActionParams) -> Result<SwarmActionResult> {
+        self.sdk.swarm_action(params).await
+    }
+
+    /// Posts a message to the shared CLI-3 swarm board.
+    pub async fn post_swarm_message(&self, params: SwarmPostParams) -> Result<SwarmBoardPost> {
+        self.sdk.post_swarm_message(params).await
+    }
+
+    /// Returns workspace diffs for one or all swarm workers.
+    pub async fn get_swarm_diff(&self, params: SwarmDiffParams) -> Result<Vec<SwarmDiffResult>> {
+        self.sdk.get_swarm_diff(params).await
+    }
+
+    /// Merges a swarm worker's workspace into the coordinator workspace.
+    pub async fn merge_swarm_worker(&self, params: SwarmMergeParams) -> Result<SwarmMergeResult> {
+        self.sdk.merge_swarm_worker(params).await
+    }
+
+    /// Shuts down the active CLI-3 swarm.
+    pub async fn shutdown_swarm(&self) -> Result<SwarmShutdownResult> {
+        self.sdk.shutdown_swarm().await
+    }
+
+    /// Returns the current CLI-3 Dream background reflection snapshot.
+    pub async fn get_dream_status(&self) -> Result<DreamSnapshot> {
+        self.sdk.get_dream_status().await
+    }
+
+    /// Triggers an immediate Dream reflection cycle.
+    pub async fn run_dream_now(&self) -> Result<DreamNowResult> {
+        self.sdk.run_dream_now().await
+    }
+
+    /// Lists Dream insights for review.
+    pub async fn review_dream(&self, params: DreamReviewParams) -> Result<DreamReviewResult> {
+        self.sdk.review_dream(params).await
+    }
+
+    /// Marks a Dream insight as kept.
+    pub async fn keep_dream_insight(
+        &self,
+        id: impl Into<String>,
+    ) -> Result<DreamEntryMutationResult> {
+        self.sdk.keep_dream_insight(id).await
+    }
+
+    /// Dismisses a Dream insight.
+    pub async fn dismiss_dream_insight(
+        &self,
+        id: impl Into<String>,
+    ) -> Result<DreamEntryMutationResult> {
+        self.sdk.dismiss_dream_insight(id).await
+    }
+
+    /// Prunes expired Dream insights.
+    pub async fn prune_dreams(&self) -> Result<DreamPruneResult> {
+        self.sdk.prune_dreams().await
+    }
+
+    /// Updates Dream background reflection configuration.
+    pub async fn configure_dream(&self, params: DreamConfigParams) -> Result<DreamSnapshot> {
+        self.sdk.configure_dream(params).await
     }
 
     /// Starts an auto-mode task and returns once the CLI accepts the session.
@@ -443,7 +542,8 @@ impl Run {
                 limit: self.max_events,
             });
         }
-        let event_bytes = serde_json::to_vec(&event.raw)?.len() + event.event_type.len();
+        let event_bytes =
+            crate::json_output::serialized_json_len(&event.raw)? + event.event_type.len();
         if self
             .seen_bytes
             .checked_add(event_bytes)
