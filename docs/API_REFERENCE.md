@@ -172,9 +172,11 @@ Methods:
 - `close()`
 - `autoresearch(objective)`
 - `command(command, args)` / `deep_research(objective)`
+- `get_state_info()` / `get_context_usage()` / `set_browser_capabilities(params)`
 - All typed persistent-goal methods exposed by `AutohandSdk`
 - All typed autoresearch lifecycle and ledger methods exposed by `AutohandSdk`
 - All typed skill registry and MCP discovery methods exposed by `AutohandSdk`
+- All typed Swarm (`get_swarm_status`, `start_swarm`, `swarm_action`, `post_swarm_message`, `get_swarm_diff`, `merge_swarm_worker`, `shutdown_swarm`) and Dream (`get_dream_status`, `run_dream_now`, `review_dream`, `keep_dream_insight`, `dismiss_dream_insight`, `prune_dreams`, `configure_dream`) methods exposed by `AutohandSdk`
 
 ## `Run`
 

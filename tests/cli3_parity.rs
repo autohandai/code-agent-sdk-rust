@@ -3,12 +3,13 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use autohand_sdk::{
-    read_active_agents_from, rpc_codes, ActiveAgentMode, Agent, AnswerOnlyProfile, AutohandSdk,
-    BedrockApiMode, BedrockAuthMode, BrowserCapabilitiesParams, Config, DreamConfigParams,
-    DreamFocus, DreamReviewParams, DreamState, Error, HookSubagentStopReason, ProgramStatusState,
-    ProviderName, ReasoningEffort, SdkEvent, SwarmActionName, SwarmActionParams, SwarmDiffParams,
-    SwarmMergeParams, SwarmPostParams, SwarmStartParams, SwarmWorkspaceMode, TurnOutcome,
-    WorktreeMode, XaiAuthMode, ENV_AUTOHAND_PROVIDER, ENV_AUTOHAND_RUN_SETTINGS,
+    read_active_agents_at, read_active_agents_from, rpc_codes, ActiveAgentMode, Agent,
+    AnswerOnlyProfile, AutohandSdk, BedrockApiMode, BedrockAuthMode, BrowserCapabilitiesParams,
+    Config, DreamConfigParams, DreamFocus, DreamReviewParams, DreamState, Error,
+    HookSubagentStopReason, ProgramStatusState, ProviderName, ReasoningEffort, SdkEvent,
+    SwarmActionName, SwarmActionParams, SwarmDiffParams, SwarmMergeParams, SwarmPostParams,
+    SwarmStartParams, SwarmWorkspaceMode, TurnOutcome, WorktreeMode, XaiAuthMode,
+    ACTIVE_AGENT_STALE_THRESHOLD_MS, ENV_AUTOHAND_PROVIDER, ENV_AUTOHAND_RUN_SETTINGS,
 };
 use serde_json::json;
 use tempfile::tempdir;
@@ -537,22 +538,64 @@ fn reads_active_agent_registry_records_with_cli3_fields() {
     )
     .unwrap();
 
-    let records = read_active_agents_from(dir.path()).unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].mode, ActiveAgentMode::Teammate);
-    assert_eq!(records[0].session_tokens_used, Some(4096));
+    let mut stale_payload = payload.clone();
+    stale_payload["sessionId"] = json!("sess-stale");
+    stale_payload["updatedAt"] = json!("2026-12-20T00:00:04.999Z");
+    fs::write(
+        dir.path().join("sess-stale.json"),
+        serde_json::to_vec(&stale_payload).unwrap(),
+    )
+    .unwrap();
+
+    let mut offset_fresh_payload = payload.clone();
+    offset_fresh_payload["sessionId"] = json!("sess-offset");
+    offset_fresh_payload["updatedAt"] = json!("2026-12-20T02:00:05.250+02:00");
+    fs::write(
+        dir.path().join("sess-offset.json"),
+        serde_json::to_vec(&offset_fresh_payload).unwrap(),
+    )
+    .unwrap();
+
+    let all_records = read_active_agents_from(dir.path()).unwrap();
+    assert_eq!(all_records.len(), 3);
+
+    // Reference timestamp: 2026-12-20T00:00:20.000Z (1_797_724_820_000 ms).
+    // `sess-1` (00:00:05.000Z -> age 15_000 ms == ACTIVE_AGENT_STALE_THRESHOLD_MS) is fresh,
+    // `sess-offset` (00:00:05.250Z -> age 14_750 ms) is fresh,
+    // `sess-stale` (00:00:04.999Z -> age 15_001 ms > ACTIVE_AGENT_STALE_THRESHOLD_MS) is filtered out.
+    let now_unix_ms = all_records
+        .iter()
+        .find(|r| r.session_id == "sess-1")
+        .unwrap()
+        .updated_at_unix_ms()
+        .unwrap()
+        + ACTIVE_AGENT_STALE_THRESHOLD_MS;
+    assert_eq!(now_unix_ms, 1_797_724_820_000);
+
+    let mut fresh_records = read_active_agents_at(dir.path(), now_unix_ms).unwrap();
+    fresh_records.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+    assert_eq!(fresh_records.len(), 2);
+    assert_eq!(fresh_records[0].session_id, "sess-1");
+    assert_eq!(fresh_records[0].mode, ActiveAgentMode::Teammate);
+    assert_eq!(fresh_records[0].session_tokens_used, Some(4096));
     assert_eq!(
-        records[0].activity.as_ref().map(|a| a.claims.as_slice()),
+        fresh_records[0]
+            .activity
+            .as_ref()
+            .map(|a| a.claims.as_slice()),
         Some(&["rust/src/transport.rs".to_string()][..])
     );
     assert_eq!(
-        records[0]
+        fresh_records[0]
             .communication
             .as_ref()
             .and_then(|c| c.get("transport"))
             .and_then(|v| v.as_str()),
         Some("uds")
     );
+    assert_eq!(fresh_records[1].session_id, "sess-offset");
+    assert!(!fresh_records[0].is_stale_at(now_unix_ms));
+    assert!(fresh_records[0].is_stale_at(now_unix_ms + 1));
 }
 
 #[tokio::test]
